@@ -38,6 +38,10 @@ SHOPIFY_CACHE_HEADER = ["Tarih", "Marka", "Ciro", "Sipariş", "Güncelleme"]
 MONTHS_BACK = 3  # gösterilen en eski ayın da bir önceki ayı
 TARGETS_TAB = "Hedefler"
 TARGETS_HEADER = ["Ay", "Kanal", "Marka", "Ciro Hedefi", "Sipariş Hedefi", "Güncelleme"]
+# Panelde hiç gösterilmeyen ve verisi çekilmeyen markalar (bütün kanallar).
+# Aqua di Polo 2026-12-03'te kullanıcının isteğiyle "şimdilik" pasife alındı;
+# Shopify token'ı 2026-11-27'de geçersiz olmuştu. Geri açmak için buradan sil.
+PASSIVE_BRANDS = {"Aqua di Polo"}
 
 
 def window():
@@ -85,6 +89,8 @@ def cpas_series(days, first, last):
     fields = ["spend", "impressions", "inline_link_clicks",
               "catalog_segment_actions", "catalog_segment_value"]
     for brand, channels in AD_ACCOUNTS.items():
+        if brand in PASSIVE_BRANDS:
+            continue
         token = sync.resolve_access_token(brand)
         for channel, account in channels.items():
             print(f"CPAS günlük: {brand} / {channel}")
@@ -133,12 +139,16 @@ def shopify_daily(shop, token, first, last):
     return out
 
 
-def d2c_series(spreadsheet, days, first, last):
+def d2c_series(spreadsheet, days, first, last, warnings):
     """{marka: {metaSpend, googleSpend|None, revenue|None, orders|None, clicks, impressions}}
-    None = o kaynak bağlı değil (0 ile karışmasın)."""
+    None = o kaynak bağlı değil (0 ile karışmasın). Bir mağazanın Shopify
+    erişimi düşerse panel durmaz: o markanın cirosu önbellekteki günlerle kalır
+    ve `warnings`'e panelde gösterilecek bir satır eklenir."""
     out = {}
     cache = read_shopify_cache(spreadsheet)
     for brand, account in D2C_META_ACCOUNTS.items():
+        if brand in PASSIVE_BRANDS:
+            continue
         print(f"D2C günlük: {brand}")
         token = sync.resolve_d2c_meta_token(brand, account)
         meta = meta_daily(account, token, first, last, ["spend", "impressions", "clicks"])
@@ -162,10 +172,22 @@ def d2c_series(spreadsheet, days, first, last):
         if shop_token:
             stamp = datetime.now(ISTANBUL).strftime("%Y-%m-%d %H:%M")
             live_first = max(first, last - timedelta(days=SHOPIFY_MAX_DAYS))
-            live = shopify_daily(shop, shop_token, live_first, last)
-            # Canlı penceredeki her gün kayda girer — siparişsiz gün 0 olarak.
-            for d in day_list(live_first, last):
-                cache[(d, brand)] = (round(live[d][0], 2), live[d][1], stamp) if d in live else (0.0, 0, stamp)
+            try:
+                live = shopify_daily(shop, shop_token, live_first, last)
+            except requests.HTTPError as exc:
+                # 2026-11-27'de Aqua di Polo token'ı geçersiz oldu ve bu hata
+                # bütün paneli 6 gün güncellenmez bıraktı; bir mağaza düşünce
+                # panelin geri kalanı güncellenmeye devam etsin.
+                code = exc.response.status_code
+                print(f"  HATA (Shopify): {brand}: {code} {exc.response.text[:200]}", file=sys.stderr)
+                cached = max((d for d, b in cache if b == brand), default=None)
+                warnings.append(f"{brand} Shopify erişimi reddedildi (HTTP {code}); ciro "
+                                + (f"{cached} sonrası boş." if cached else "boş."))
+                live = None
+            if live is not None:
+                # Canlı penceredeki her gün kayda girer — siparişsiz gün 0 olarak.
+                for d in day_list(live_first, last):
+                    cache[(d, brand)] = (round(live[d][0], 2), live[d][1], stamp) if d in live else (0.0, 0, stamp)
             s["revenue"] = [cache[(d, brand)][0] if (d, brand) in cache else None for d in days]
             s["orders"] = [cache[(d, brand)][1] if (d, brand) in cache else None for d in days]
         else:
@@ -234,12 +256,15 @@ def collect():
     days = day_list(first, last)
     spreadsheet = sync.open_spreadsheet()
     cpas = cpas_series(days, first, last)
+    warnings = []
+    d2c = d2c_series(spreadsheet, days, first, last, warnings)
     return {
         "updated": datetime.now(ISTANBUL).strftime("%Y-%m-%d %H:%M"),
         "today": last.isoformat(),
         "days": days,
         "trendyol": cpas["trendyol"],
         "hepsiburada": cpas["hepsiburada"],
-        "d2c": d2c_series(spreadsheet, days, first, last),
+        "d2c": d2c,
         "targets": read_targets(spreadsheet),
+        "warnings": warnings,
     }

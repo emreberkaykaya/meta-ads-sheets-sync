@@ -53,6 +53,7 @@ h2{font-family:Archivo,sans-serif;font-weight:700;font-size:18px;margin:0}
 .top{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;justify-content:space-between}
 .eyebrow{font-family:"IBM Plex Mono",monospace;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
 .stamp{font-size:13px;color:var(--muted)}
+.alerts{margin:6px 0 0;padding:0;list-style:none;font-size:13px;font-weight:600;color:var(--crit)}
 .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .seg{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
 .seg button{border:0;background:transparent;color:var(--ink-2);font:600 13px "IBM Plex Sans",sans-serif;
@@ -142,9 +143,10 @@ tfoot td{font-weight:700;border-top:2px solid var(--line)}
 <main class="wrap">
   <header class="top">
     <div>
-      <div class="eyebrow">Aqua di Polo · Frime · Pierre Cardin · MissLiva</div>
+      <div class="eyebrow" id="brand-line"></div>
       <h1>Marka İzleme Paneli</h1>
       <div class="stamp">Son güncelleme <span class="mono" id="stamp"></span> (İstanbul) · veri 2 saatte bir yenilenir</div>
+      <ul class="alerts" id="alerts" role="status" hidden></ul>
     </div>
     <div class="controls">
       <div class="seg" id="months" role="group" aria-label="Ay"></div>
@@ -516,6 +518,14 @@ document.getElementById("months").innerHTML = months.map(m => `<button type="but
 document.getElementById("months").addEventListener("click", e => { const b = e.target.closest("[data-m]"); if (b){ month = b.dataset.m; render(); } });
 document.getElementById("tabs").addEventListener("click", e => { const b = e.target.closest("[data-ch]"); if (b){ ch = b.dataset.ch; brandSel = null; render(); } });
 document.getElementById("stamp").textContent = DATA.updated;
+document.getElementById("brand-line").textContent =
+  [...new Set(["trendyol", "hepsiburada", "d2c"].flatMap(brandsOf))].sort((a, b) => a.localeCompare(b, "tr")).join(" · ");
+// Bir kaynak düştüyse panel yine güncellenir; eksik kalan kısım burada yazar.
+if ((DATA.warnings || []).length) {
+  const ul = document.getElementById("alerts");
+  ul.replaceChildren(...DATA.warnings.map(w => Object.assign(document.createElement("li"), {textContent: w})));
+  ul.hidden = false;
+}
 
 function render(){
   document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.ch === ch)));
